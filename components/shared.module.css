@@ -4,6 +4,187 @@
   margin-bottom: 15px;
 }
 
+.techniqueGrid {
+  display: grid;
+  grid-template-columns: 20% 80%;
+  gap: 5px;
+  align-items: start;
+}
+
+.applyParams {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 0;
+  background: white;
+  border-top: 1px solid #e8edeb;
+}
+
+.applyParams .param-comment {
+  margin-bottom: 0;
+}
+
+/* Toasts open bottom-left by default, on top of the sidebar's Apply button. */
+.toastPortal > div {
+  left: auto !important;
+  right: 12px !important;
+}
+
+.scoreBar {
+  display: flex;
+  width: 50%;
+  height: 5px;
+  margin: 4px 0;
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.clusterCard {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-left: 4px solid transparent;
+}
+
+.clusterMembers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.clusterMap {
+  margin: 16px 40px 0;
+  padding: 12px 16px;
+  border: 1px solid #e8edeb;
+  border-radius: 12px;
+}
+
+.clusterMapHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.clusterMapHeader h2 {
+  margin: 0;
+}
+
+.clusterMapStage {
+  position: relative;
+  height: 420px;
+  margin-top: 8px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: white;
+}
+
+.clusterMapCanvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+  outline: none;
+}
+
+.clusterMapCanvas:active {
+  cursor: grabbing;
+}
+
+.clusterMapCanvas:focus-visible {
+  box-shadow: inset 0 0 0 2px #016bf8;
+}
+
+.clusterMapPlaceholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: #889397;
+  font-size: 13px;
+}
+
+.clusterMapTooltip {
+  position: absolute;
+  pointer-events: none;
+  padding: 6px 8px;
+  background: rgba(255, 255, 255, 0.95);
+  border: 1px solid #e8edeb;
+  border-radius: 6px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+  font-size: 12px;
+}
+
+.clusterMapUpdating {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: #e3fcf7;
+  font-size: 12px;
+}
+
+.clusterMapLegend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  margin: 8px 0 4px;
+  font-size: 12px;
+}
+
+.clusterMapLegend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legendSwatch,
+.legendDisc,
+.legendRing,
+.legendSquare,
+.legendHitResult {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  box-sizing: border-box;
+}
+
+.legendSwatch {
+  border-radius: 2px;
+}
+
+.legendDisc {
+  border-radius: 50%;
+  background: #5c6c75;
+}
+
+.legendRing {
+  border-radius: 50%;
+  border: 3px solid #5c6c75;
+  background: white;
+}
+
+.legendSquare {
+  background: #5c6c75;
+}
+
+.legendHitResult {
+  border-radius: 50%;
+  background: radial-gradient(circle, #5c6c75 0 38%, transparent 40% 62%, #5c6c75 64%);
+}
+
+.scoreLegend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: smaller;
+}
+
 .steeringRow {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 60px;
@@ -92,25 +273,4 @@
   width: 100% !important;
   min-width: 0 !important;
   box-sizing: border-box;
-}
-
-.steeringRow {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 60px;
-  gap: 8px;
-  align-items: center;
-  width: 100%;
-}
-
-.steeringTextInput {
-  min-width: 0 !important;
-  width: 100% !important;
-}
-
-.steeringIcons {
-  display: flex;
-  gap: 4px;
-  align-items: center;
-  justify-content: flex-end;
-  width: 60px;
 }

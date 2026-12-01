@@ -4,11 +4,14 @@ import { SegmentedControl, SegmentedControlOption } from '@leafygreen-ui/segment
 import { Select, Option } from '@leafygreen-ui/select';
 import Icon from '@leafygreen-ui/icon';
 import IconButton from '@leafygreen-ui/icon-button';
-import { useState } from 'react';
+import { useState, useId } from 'react';
 import styles from "./shared.module.css";
 
-function FilterFields({query, schema, config, setConfig, label, description}){
+function FilterFields({query, schema, config, setConfig, label, description, onApply=null}){
     const [selectedField, setSelectedField] = useState('');
+    const idPrefix = useId();
+    const labelId = fieldName => `${idPrefix}-${fieldName}-label`;
+    const inputId = fieldName => `${idPrefix}-${fieldName}-input`;
     
     const filterConfig = config.filters;
     
@@ -127,26 +130,28 @@ function FilterFields({query, schema, config, setConfig, label, description}){
             {activeFields.map((field, idx) => (
                 <div key={idx} style={{marginBottom:"15px", padding:"10px", backgroundColor:"#f9fafb", borderRadius:"6px"}}>
                     <div style={{display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:"8px"}}>
-                        <Label style={{fontSize:"13px", fontWeight:"600"}}>{field.label}</Label>
+                        <Label id={labelId(field.name)} htmlFor={inputId(field.name)} style={{fontSize:"13px", fontWeight:"600"}}>{field.label}</Label>
                         <IconButton 
                             aria-label={`Remove ${field.label} filter`}
                             onClick={() => removeField(field.name)}
-                            size="small"
                         >
                             <Icon glyph="X" size="small" />
                         </IconButton>
                     </div>
                     <div style={{display: "flex", marginBottom:"8px"}}>
                         <TextInput
-                            label=""
+                            id={inputId(field.name)}
+                            aria-labelledby={labelId(field.name)}
                             placeholder={`Search ${field.label}...`}
                             value={filterConfig[field.name]?.query || ''}
                             onChange={(e) => handleQueryChange(field.name, e.target.value)}
+                            onKeyDown={(e) => { if (e.key === 'Enter' && onApply) onApply(); }}
                             style={{flex: 1, minWidth: 0}}
                         />
                     </div>
                     <SegmentedControl
                         label="Match Terms"
+                        aria-controls={inputId(field.name)}
                         value={filterConfig[field.name]?.matchCriteria || 'any'}
                         onChange={(value) => handleMatchCriteriaChange(field.name, value)}
                         size="small"
@@ -161,6 +166,7 @@ function FilterFields({query, schema, config, setConfig, label, description}){
             {activeFields.length > 1 && (
                 <SegmentedControl
                         label="Match Fields"
+                        aria-controls={activeFields.map(field => inputId(field.name)).join(' ')}
                         value={filterConfig?.__operator || 'should'}
                         onChange={(value) => handleOperatorChange(value)}
                         size="small"

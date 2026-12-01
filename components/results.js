@@ -1,6 +1,5 @@
 // React Packages
-import { useState, useEffect } from "react";
-import axios from "axios";
+import { useState, useEffect, useRef } from "react";
 
 // LeafyGreen UI
 import {SearchResult} from '@leafygreen-ui/search-input';
@@ -8,8 +7,6 @@ import { Subtitle, Description, } from '@leafygreen-ui/typography';
 import Card from '@leafygreen-ui/card';
 import { palette } from '@leafygreen-ui/palette';
 import Button from '@leafygreen-ui/button';
-import Modal from '@leafygreen-ui/modal';
-import Code from '@leafygreen-ui/code';
 import Banner from '@leafygreen-ui/banner'
 import Checkbox from '@leafygreen-ui/checkbox';
 import { useToast } from '@leafygreen-ui/toast';
@@ -18,28 +15,15 @@ import TextInput from '@leafygreen-ui/text-input';
 
 // App Components
 import HybridScore from "./hybrid-score";
+import JsonModal from "./json-modal";
 import { useApp } from '../context/AppContext';
 import createHighlighting from "../lib/highlighting";
-import { rerankStages } from "../lib/pipelineStages";
+import { rerankStages, rerankPaths } from "../lib/pipelineStages";
+import { runPipeline, rerankDocuments, isCancel } from "../lib/searchClient";
 import styles from "./shared.module.css";
 
 
 const Bulb = () => <svg style={{width:"16px",flexShrink:0}} xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" viewBox="0 0 16 16" role="img" aria-label="Bulb Icon"><path fill="currentColor" d="M12.331 8.5a5 5 0 1 0-8.612.086L5.408 11.5a1 1 0 0 0 .866.499H6.5V6a1.5 1.5 0 1 1 3 0v6h.224a1 1 0 0 0 .863-.496L12.34 8.5h-.009Z"></path><path fill="currentColor" d="M7.5 6v6h1V6a.5.5 0 0 0-1 0ZM10 14v-1H6v1a1 1 0 0 0 1 1h2a1 1 0 0 0 1-1Z"></path></svg>;
-
-function filterQueryVectors(obj) {
-    if (Array.isArray(obj)) {
-        return obj.map(filterQueryVectors);
-    } else if (obj && typeof obj === 'object') {
-        return Object.fromEntries(
-            Object.entries(obj).map(([k, v]) => 
-                k === 'queryVector' && Array.isArray(v)
-                    ? [k, `[Array of length ${v.length}]`]
-                    : [k, filterQueryVectors(v)]
-            )
-        );
-    }
-    return obj;
-}
 
 function annotateRerankMovement(baseResults, rerankedResults) {
     const baseIndexes = new Map(baseResults.map((result, index) => [String(result._id), index]));
@@ -55,16 +39,78 @@ function annotateRerankMovement(baseResults, rerankedResults) {
     });
 }
 
-function Results({queryText,response,msg,hybrid,noResultsMsg,rerankOpt=true,feedback=null,setFeedback=null}){
+// A response with `scoreBreakdown` ({method, pipelines}) shows each fused pipeline's share of the score.
+function Results({queryText,response,msg,noResultsMsg,rerankOpt=true,feedback=null,setFeedback=null}){
     const [open, setOpen] = useState(false);
     const time = response? response.time : null;
     const {model,schema} = useApp();
     const [rerank, setRerank] = useState(false);
     const [rerankText, setRerankText] = useState(queryText || '');
-    const [results, setResults] = useState(response? response.results.length > 0? response.results : null : null);
-    const [rerankedResults, setRerankedResults] = useState(null);
-    const [rerankedQuery, setRerankedQuery] = useState(null);
+    // Reranked results are kept, with the text they were reranked for, until the response changes,
+    // so toggling the reranker doesn't call the API again unless the text was edited.
+    const [reranked, setReranked] = useState(null);
+    const [prevResponse, setPrevResponse] = useState(response);
+    const rerankController = useRef(null);
     const { pushToast } = useToast();
+
+    if(response !== prevResponse){
+        setPrevResponse(response);
+        setReranked(null);
+        setRerank(false);
+        setRerankText(queryText || '');
+    }
+
+    useEffect(() => {
+        return () => rerankController.current?.abort();
+    }, [response]);
+
+    const runRerank = (text) => {
+        rerankController.current?.abort();
+        if(!(response?.results.length > 0 && queryText)){
+            return;
+        }
+        const controller = new AbortController();
+        rerankController.current = controller;
+        const baseResults = response.results;
+        const rerankRequest = model?.reranking?.provider === 'native'
+            ? runPipeline(
+                [...response.query, ...rerankStages(text, rerankPaths(schema), model.reranking.model, baseResults.length)],
+                {signal: controller.signal}
+            ).then(resp => ({results: resp.results, query: resp.query}))
+            : rerankDocuments(baseResults, text, {signal: controller.signal})
+                .then(resp => ({results: resp.results, query: null}));
+
+        rerankRequest
+            .then(resp => {
+                if (controller.signal.aborted) return;
+                setReranked({text, results: annotateRerankMovement(baseResults, resp.results), query: resp.query});
+            })
+            .catch(error => {
+                if (controller.signal.aborted || isCancel(error)) return;
+                console.log(error);
+                setRerank(false);
+                pushToast({timeout:10000,variant:"warning",title:"API Failure",description:`Reranking failed. ${error}`});
+            });
+    };
+
+    const toggleRerank = () => {
+        const enabled = !rerank;
+        setRerank(enabled);
+        if(enabled && reranked?.text !== rerankText){
+            runRerank(rerankText);
+        }else if(!enabled){
+            rerankController.current?.abort();
+        }
+    };
+
+    const rerankOnEnter = (event) => {
+        if(event.key === 'Enter' && rerank && reranked?.text !== rerankText){
+            runRerank(rerankText);
+        }
+    };
+
+    const results = rerank && reranked ? reranked.results : response?.results;
+    const displayedQuery = rerank && reranked?.query ? reranked.query : response?.query;
 
     //If feedback is selected we give option to thumbs up/down each result and store their ids in positive/negative arrays
     //These can then be used for steering the next query
@@ -122,74 +168,6 @@ function Results({queryText,response,msg,hybrid,noResultsMsg,rerankOpt=true,feed
         );
     };
 
-    useEffect(() => {
-        let active = true;
-        if(rerank && rerankedResults == null && response.results.length >0 && queryText && queryText != "")
-        {
-            const nativeRerank = model?.reranking?.provider === 'native';
-            const rerankRequest = nativeRerank
-                ? (() => {
-                    const pipeline = [
-                        ...response.query,
-                        ...rerankStages(
-                            rerankText,
-                            ['title', 'description', ...(schema.searchFields || [])],
-                            model.reranking.model,
-                            response.results.length
-                        )
-                    ];
-                    return axios.post('api/search', {pipeline}).then(resp => ({
-                        results: resp.data.results,
-                        query: resp.data.query
-                    }));
-                })()
-                : axios.post('api/rerank', {documents:response.results,query:rerankText})
-                    .then(resp => ({results: resp.data.results, query: null}));
-
-            rerankRequest
-                .then(resp => {
-                    if (!active) return;
-                    const annotatedResults = annotateRerankMovement(response.results, resp.results);
-                    setResults(annotatedResults);
-                    setRerankedResults(annotatedResults);
-                    setRerankedQuery(resp.query);
-                })
-                .catch(error => {
-                    if (!active) return;
-                    console.log(error);
-                    setRerank(false);
-                    pushToast({timeout:10000,variant:"warning",title:"API Failure",description:`Reranking failed. ${error}`});
-                });
-        }
-        // Want to 'cache' reranked results so not always hitting API unless response has changed.
-        else if(rerank && rerankedResults){
-            setResults(rerankedResults);
-        }
-        else if(!rerank && response?.results.length > 0)    
-        {
-            setResults(response.results);
-        }
-        return () => {
-            active = false;
-        };
-    },[rerank, rerankText]);
-
-    useEffect(() => {
-        if(response && response.results.length > 0)
-        {
-            setResults(response.results);
-            
-        }else{
-            setResults([]);
-        }
-        setRerankedResults(null);
-        setRerankedQuery(null);
-        setRerank(false);
-        setRerankText(queryText || '');
-    },[response]);
-
-    const displayedQuery = rerank && rerankedQuery ? rerankedQuery : response?.query;
-
     return (
         <div>
         {
@@ -198,25 +176,22 @@ function Results({queryText,response,msg,hybrid,noResultsMsg,rerankOpt=true,feed
                 <div style={{paddingTop:"25px"}}>
                     <div className={styles.rerankToolbar}>
                         {(model?.reranking?.provider && rerankOpt)? <div className={styles.rerankOptions}>
-                            <Checkbox checked={rerank} bold={true} label={"Use Reranker"} onChange={() => setRerank(!rerank)}/>
+                            <Checkbox checked={rerank} bold={true} label={"Use Reranker"} onChange={toggleRerank}/>
                             <div className={styles.rerankQueryRow}>
                                 <label
                                     id="rerank-query-label"
                                     htmlFor="rerank-query"
                                     style={{ fontSize: "12px", whiteSpace: "nowrap" }}
                                 >
-                                    Reranking Query
+                                    Reranking Query (Enter to rerank)
                                 </label>
                                 <TextInput
                                     id="rerank-query"
                                     className={styles.rerankQueryInput}
                                     aria-labelledby="rerank-query-label"
                                     value={rerankText}
-                                    onChange={(event) => {
-                                        setRerankedResults(null);
-                                        setRerankedQuery(null);
-                                        setRerankText(event.target.value);
-                                    }}
+                                    onChange={(event) => setRerankText(event.target.value)}
+                                    onKeyDown={rerankOnEnter}
                                 />
                             </div>
                         </div> : <></>}
@@ -235,7 +210,7 @@ function Results({queryText,response,msg,hybrid,noResultsMsg,rerankOpt=true,feed
                                         {feedback ? <>{" "}<Vote vote={{id:r._id,label:r.title}} /></> : <></>}
                                     </Subtitle>
                                     <div style={{display:"grid",gridTemplateColumns:"60px 90%",gap:"5px",alignItems:"start"}}>
-                                        <img src={r.image} style={{maxHeight:"75px",maxWidth:"60px"}}/>
+                                        <img src={r.image} alt={r.title || ""} style={{maxHeight:"75px",maxWidth:"60px"}} onError={(e) => { e.currentTarget.style.visibility = "hidden"; }}/>
                                         <div>
                                             <Description key={`${r._id}desc`}>
                                                 {r.highlights?.length > 0
@@ -251,14 +226,8 @@ function Results({queryText,response,msg,hybrid,noResultsMsg,rerankOpt=true,feed
                                                 : (<p key={`${r._id}${k}`}>{k} : <span style={{fontWeight:"normal"}}>{r[k]}</span></p>)
                                                 
                                             ))}
-                                            {hybrid ?
-                                                <HybridScore result={r}
-                                                    method={response.config.params?.combination_method.val}
-                                                    weights={{
-                                                        vector: response.config.params?.vector_weight.val,
-                                                        fts: response.config.params?.fts_weight.val
-                                                    }}
-                                                    key={`${r._id}scores`}/>
+                                            {response?.scoreBreakdown && r.scoreDetails ?
+                                                <HybridScore result={r} breakdown={response.scoreBreakdown} key={`${r._id}scores`}/>
                                             :<p key={`${r._id}score`}>score : <span style={{fontWeight:"normal"}}>{r.score}</span></p>
                                             }
                                             {r.boost? <Banner style={{margin:"10px"}} variant="warning" image={<Bulb/>}>Semantically Boosted Result</Banner> : <></>}
@@ -273,13 +242,7 @@ function Results({queryText,response,msg,hybrid,noResultsMsg,rerankOpt=true,feed
                     <></>
                     }
                 </div>
-                <Modal open={open} setOpen={setOpen}>
-                    <Subtitle>MongoDB Aggregation Pipeline</Subtitle>
-                    <p>(press 'ESC' to close)</p>
-                    <Code language={'javascript'}>
-                        {displayedQuery ? JSON.stringify(filterQueryVectors(displayedQuery),null,2) : "" }
-                    </Code>
-                </Modal>
+                <JsonModal open={open} setOpen={setOpen} title="MongoDB Aggregation Pipeline" json={displayedQuery}/>
             </div>
         :
             <div style={{padding:"16px 16px"}}><Banner variant="warning">{noResultsMsg}</Banner></div>

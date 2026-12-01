@@ -7,7 +7,7 @@ import { AtlasVoyageModel } from "./atlas";
 import { OllamaModel } from "./ollama";
 import { NativeModel } from "./native";
 
-export default {
+const models = {
     azure_openai:AzureOpenAIModel,
     openai:OpenAIModel,
     mistral:MistralModel,
@@ -17,3 +17,5 @@ export default {
     atlas: AtlasVoyageModel,
     native: NativeModel
 }
+
+export default models;
