@@ -4,7 +4,13 @@ import LoadingIndicator from "./LoadingIndicator";
 import { Select, Option } from '@leafygreen-ui/select';
 import styles from "./shared.module.css";
 
-function SetParams({loading,config,heading,query='',resetConfig=null,setConfig}){
+function SetParams({loading,config,heading,query='',resetConfig=null,setConfig,onApply=null}){
+    const applyOnEnter = (e) => {
+        if (e.key === 'Enter' && onApply) {
+            onApply();
+        }
+    };
+
     const handleSliderChange = (param, newValue) => {
         let updatedConfig = {
           ...config,
@@ -96,6 +102,7 @@ function SetParams({loading,config,heading,query='',resetConfig=null,setConfig})
                                         type="text"
                                         value={config[param]['val']} 
                                         onChange={(e) => handleSliderChange(param, e.target.value)}
+                                        onKeyDown={applyOnEnter}
                                     />
                                 </Label>
                             )
@@ -105,6 +112,7 @@ function SetParams({loading,config,heading,query='',resetConfig=null,setConfig})
                                 
                                 <Select
                                     key={param + '_select'}
+                                    aria-label={param}
                                     value={config[param]['val']}
                                     onChange={(value) => handleMultiChange(param, value)}
                                 >
@@ -130,10 +138,12 @@ function SetParams({loading,config,heading,query='',resetConfig=null,setConfig})
                             (
                                 <input
                                     key={param+'_text'}
+                                    aria-label={param}
                                     style={{width:"100%"}}
                                     type="text"
                                     value={config[param]['editedForQuery'] === query ? config[param]['val'] : query}
                                     onChange={(e) => handleTextChange(param, e.target.value)}
+                                    onKeyDown={applyOnEnter}
                                 />
                             )
                             :

@@ -1,99 +1,58 @@
 // Vector Search
-import { useState, useEffect } from "react";
-import axios from "axios";
 import Results from "./results"
 import SetParams from "./set-params";
 import FilterFields from "./filter-fields";
-import { useToast } from '@leafygreen-ui/toast';
 import {useApp} from "../context/AppContext";
-import {vectorSearchStage} from "../lib/pipelineStages";
-import LoadingIndicator from "./LoadingIndicator";
+import {vectorSearchStage,vectorProjectStage} from "../lib/pipelineStages";
+import {runPipeline} from "../lib/searchClient";
+import {limitParam,numCandidatesParam} from "../lib/params";
+import useSearch from "../hooks/useSearch";
+import useAppliedConfig from "../hooks/useAppliedConfig";
+import TechniqueLayout, {NEEDS_VECTOR_MSG} from "./technique-layout";
+import ApplyParams from "./apply-params";
 
 function VS({query,queryVector}){
-    const { pushToast } = useToast();
-    const [response, setResponse] = useState(null);
-    const [loading, setLoading] = useState(false);
     const {schema} = useApp();
     
     // CONFIGURATION PARAMETERS
     const defaultConfig = {
         params: {
-            limit : {type:"range",val:10,range:[1,25],step:1,comment:"Number of results to return"},
-            numCandidates : {type:"range",val:100,range:[1,625],step:1,comment:"How many candidates to retrieve from the vector search"}
+            limit : limitParam(),
+            numCandidates : numCandidatesParam()
         },
         filters: {}
     }
-    const [config, setConfig] = useState(defaultConfig)
-    
-    const resetConfig = () => {
-        setConfig(defaultConfig);
-    }
+    const {config, setConfig, applied, apply, reset, dirty} = useAppliedConfig(defaultConfig);
 
-    useEffect(() => {
-        console.log("Running vector search with config: ", config);
-        if(queryVector){
-            setLoading(true);
-            search(query,queryVector,schema,config)
-            .then(resp => {
-              setResponse(resp.data);
-              setLoading(false);
-            })
-            .catch(error => {
-              pushToast({timeout:10000,variant:"warning",title:"API Failure",description:`Search query failed. ${error}`});
-              console.log(error);
-            });
-        }else{
-          setResponse(prev => {
-            return {
-              ...prev,
-              results: []
-            };
-          });
-        }
-    
-    },[queryVector,config]);
+    const {response, loading} = useSearch(
+        signal => search(queryVector,schema,applied,signal),
+        {enabled: !!queryVector, deps: [queryVector, applied]}
+    );
 
     return (
-        <div style={{display:"grid",gridTemplateColumns:"20% 80%",gap:"5px",alignItems:"start"}}>
-            <div>
-                <SetParams loading={loading} config={config.params} query={query} resetConfig={resetConfig} setConfig={setConfig} heading="Vector Search Params"/>
-                <FilterFields query={query} schema={schema} config={config} setConfig={setConfig} label="Filter Vector Search" description="Add metadata prefilters to vector search" />
-            </div>
-            {loading
-                ?<LoadingIndicator description="Loading..."/>
-                :<Results queryText={query} response={response} msg={"numCandidates: "+(config.params.numCandidates.val)} noResultsMsg={"No Results. Select 'Vector Search' to run a vector query."}/>
-            }
-        </div>
+        <TechniqueLayout
+            loading={loading}
+            sidebar={<>
+                <SetParams loading={loading} config={config.params} query={query} resetConfig={reset} setConfig={setConfig} onApply={apply} heading="Vector Search Params"/>
+                <FilterFields query={query} schema={schema} config={config} setConfig={setConfig} onApply={apply} label="Filter Vector Search" description="Add metadata prefilters to vector search" />
+                <ApplyParams dirty={dirty} onApply={apply}/>
+            </>}
+        >
+            <Results queryText={query} response={response} msg={"numCandidates: "+(applied.params.numCandidates.val)} noResultsMsg={NEEDS_VECTOR_MSG}/>
+        </TechniqueLayout>
     )
 }
 
 export default VS;
 
-async function search(query,queryVector,schema,config) {
+async function search(queryVector,schema,config,signal) {
     const pipeline = [
         vectorSearchStage(
             queryVector,
             schema,
             config
         ),
-        {
-            $project: {
-                score: {$meta: "searchScore"},
-                title:`$${schema.titleField}`,
-                image:`$${schema.imageField}`,
-                description:`$${schema.descriptionField}`,
-                ...schema.searchFields.reduce((acc, f) => ({...acc, [f]: `$${f}`}), {})
-            }
-        }
+        vectorProjectStage(schema)
     ]
-    return new Promise((resolve,reject) => {
-        axios.post(`api/search`,
-            { 
-                pipeline : pipeline
-            },
-        ).then(response => resolve(response))
-        .catch((error) => {
-            reject(error.response.data.error);
-        })
-    });
+    return runPipeline(pipeline, {signal});
 }

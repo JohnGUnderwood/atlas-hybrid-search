@@ -1,76 +1,54 @@
 // Rerank Fusion
-import { useState, useEffect } from "react";
-import axios from "axios";
 import Results from "./results"
 import SetParams from "./set-params";
-import { useToast } from '@leafygreen-ui/toast';
-import {searchStage,vectorSearchStage,rerankStages} from "../lib/pipelineStages";
+import {searchStage,vectorSearchStage,rerankStages,resultFields,rerankPaths} from "../lib/pipelineStages";
+import {runPipeline,rerankDocuments} from "../lib/searchClient";
+import {limitParam,numCandidatesParam} from "../lib/params";
 import {useApp} from "../context/AppContext";
-import LoadingIndicator from "./LoadingIndicator";
+import useSearch from "../hooks/useSearch";
+import useAppliedConfig from "../hooks/useAppliedConfig";
+import TechniqueLayout, {NEEDS_VECTOR_MSG} from "./technique-layout";
 import FilterFields from "./filter-fields";
+import ApplyParams from "./apply-params";
 
 function RerankFusion({query,queryVector}){
-    const { pushToast } = useToast();
-    const [response, setResponse] = useState(null);
-    const [loading, setLoading] = useState(false);
     const {schema,model} = useApp();
     // CONFIGURATION PARAMETERS
     const defaultConfig = {
       params:{    
         combination_method : {type:"hidden",val:"rerank"},  
         textLimit : {type:"range",val:20,range:[1,50],step:1,comment:"Number of text search results"},
-        limit : {type:"range",val:20,range:[1,50],step:1,comment:"Number of vector search results"},
+        limit : limitParam({val:20,range:[1,50],comment:"Number of vector search results"}),
         show : {type:"range",val:10,range:[1,25],step:1,comment:"Number of user-facing results to return"},
-        numCandidates : {type:"range",val:100,range:[1,625],step:1,comment:"How many candidates to retrieve from the vector search"},    
+        numCandidates : numCandidatesParam(),    
       },
       filters:{}
     }
 
-    const [config, setConfig] = useState(defaultConfig)
-    const resetConfig = () => {
-        setConfig(defaultConfig);
-    }
+    const {config, setConfig, applied, apply, reset, dirty} = useAppliedConfig(defaultConfig);
 
-    useEffect(() => {
-        if(queryVector){
-          setLoading(true);
-          search(query,queryVector,schema,config,model)
-          .then(resp => {
-            setResponse(resp);
-            setLoading(false);
-          })
-          .catch(error => {
-            pushToast({timeout:10000,variant:"warning",title:"API Failure",description:`Search query failed. ${error}`});
-            console.log(error);
-          });
-        }else{
-          setResponse(prev => {
-            return {
-              ...prev,
-              results: []
-            };
-          });
-        }
-    
-    },[queryVector,config]);
+    const {response, loading} = useSearch(
+        signal => search(query,queryVector,schema,applied,model,signal),
+        {enabled: !!queryVector, deps: [queryVector, applied]}
+    );
 
     return (
-      <div style={{display:"grid",gridTemplateColumns:"20% 80%",gap:"5px",alignItems:"start"}}>
-          <div>
-            <SetParams loading={loading} config={config.params} resetConfig={resetConfig} setConfig={setConfig} heading="Rerank Fusion Params"/>
-            <FilterFields query={query} schema={schema} config={config} setConfig={setConfig} />
-          </div>
-          {loading
-            ?<LoadingIndicator description="Loading..."/>
-            :<Results queryText={query} schema={schema} response={response} msg={`Text Search: ${config.params.textLimit.val} Vector Search: ${config.params.limit.val}`} hybrid={false} noResultsMsg={"No Results. Select 'Vector Search' to run a vector query."} rerankOpt={false}/>
-          }
-      </div>
+      <TechniqueLayout
+          loading={loading}
+          sidebar={<>
+            <SetParams loading={loading} config={config.params} resetConfig={reset} setConfig={setConfig} onApply={apply} heading="Rerank Fusion Params"/>
+            <FilterFields query={query} schema={schema} config={config} setConfig={setConfig} onApply={apply}/>
+            <ApplyParams dirty={dirty} onApply={apply}/>
+          </>}
+      >
+          <Results queryText={query} schema={schema} response={response} msg={`Text Search: ${applied.params.textLimit.val} Vector Search: ${applied.params.limit.val}`} noResultsMsg={NEEDS_VECTOR_MSG} rerankOpt={false}/>
+      </TechniqueLayout>
     )
 }
 
 export default RerankFusion;
 
-async function search(query,queryVector,schema,config,model) {
+async function search(query,queryVector,schema,config,model,signal) {
     
     const pipeline = [
         vectorSearchStage(
@@ -81,10 +59,7 @@ async function search(query,queryVector,schema,config,model) {
         {
           $project: {
             _id: 1, 
-            title: `$${schema.titleField}`,
-            image: `$${schema.imageField}`,
-            description: `$${schema.descriptionField}`,
-            ...schema.searchFields.reduce((acc, f) => ({...acc, [f]: 1}), {})
+            ...resultFields(schema)
           }
         },
         {
@@ -98,10 +73,7 @@ async function search(query,queryVector,schema,config,model) {
               {
                 $project: {
                     _id: 1,
-                    title: `$${schema.titleField}`,
-                    image: `$${schema.imageField}`,
-                    description: `$${schema.descriptionField}`,
-                    ...schema.searchFields.reduce((acc, f) => ({...acc, [f]: 1}), {})
+                    ...resultFields(schema)
                 }
               }
             ]
@@ -127,63 +99,28 @@ async function search(query,queryVector,schema,config,model) {
         },
     ]
 
+    // Reranked results are trimmed to the user-facing count and scored by the reranker.
+    const toShownResults = results => results
+        .slice(0,config.params.show.val)
+        .map((doc) => ({...doc, score: doc.rerank_score}));
+
     if (model.reranking?.provider === "native") {
       // MongoDB-native reranking runs as a $rerank stage inside the query
       // pipeline itself, so it appears in the "Show Query" pipeline modal.
-      const path = ['title', 'description', ...schema.searchFields];
-      pipeline.push(...rerankStages(query, path, model.reranking.model, config.params.numCandidates.val));
-      return new Promise((resolve,reject) => {
-        axios.post(`api/search`,
-            { 
-              pipeline : pipeline
-            },
-        ).then(response => {
-            // trim array to k results (already reranked and scored server-side)
-            var results = response.data.results.slice(0,config.params.show.val);
-            // use re-rank score as score
-            results = results.map((doc) => ({...doc, score: doc.rerank_score}));
-            resolve({
-                results: results,
-                query: response.data.query,
-                time: response.data.time,
-                config: config
-            });
-        })
-        .catch((error) => {
-            reject(error.response?.data?.error || error.message);
-        });
-      });
-    }else{
-      return new Promise((resolve,reject) => {
-        axios.post(`api/search`,
-            { 
-              pipeline : pipeline
-            },
-        ).then(response => {
-            return axios.post(`api/rerank`, {
-                query: query,
-                documents: response.data.results,
-            }).then(rerankResponse => ({
-              response,
-              rerankResponse
-            }));;
-        })
-        .then(({response, rerankResponse}) => {
-            // trim array to k results
-            var results = rerankResponse.data.results.slice(0,config.params.show.val);
-            // use re-rank score as score
-            results = results.map((doc) => ({...doc, score: doc.rerank_score}));
-            // Add both times together
-            resolve({
-                results: results,
-                query: pipeline,
-                time: response.data.time + rerankResponse.data.time,
-                config: config
-            });
-        })
-        .catch((error) => {
-            reject(error.response?.data?.error || error.message);
-        });
-      });
+      pipeline.push(...rerankStages(query, rerankPaths(schema), model.reranking.model, config.params.numCandidates.val));
+      const response = await runPipeline(pipeline, {signal});
+      return {
+          results: toShownResults(response.results),
+          query: response.query,
+          time: response.time
+      };
     }
+
+    const response = await runPipeline(pipeline, {signal});
+    const rerankResponse = await rerankDocuments(response.results, query, {signal});
+    return {
+        results: toShownResults(rerankResponse.results),
+        query: pipeline,
+        time: response.time + rerankResponse.time
+    };
 }

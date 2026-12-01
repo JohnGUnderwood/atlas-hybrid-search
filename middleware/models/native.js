@@ -1,4 +1,4 @@
-import { rerankStage } from "../../lib/pipelineStages";
+import { rerankStage, rerankPaths } from "../../lib/pipelineStages";
 
 class NativeModel {
     constructor(){
@@ -7,7 +7,7 @@ class NativeModel {
     }
 
     rerank = async function(query, documents, database, schema) {
-        const path = ['title', 'description', ...((schema && schema.searchFields) || [])];
+        const path = rerankPaths(schema);
         const results = await database.aggregate(
             [
                 { $documents: documents },
